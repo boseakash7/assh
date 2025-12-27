@@ -184,7 +184,7 @@ fn ui(f: &mut Frame, app: &mut App) {
     let bottom = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(1)])
-        .split(f.size());
+        .split(f.area());
 
     f.render_widget(help, bottom[1]);
 }
