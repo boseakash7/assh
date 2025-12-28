@@ -9,9 +9,9 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
 use std::env;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -27,6 +27,8 @@ struct App {
     state: ListState,
     status: String,
     config_path: PathBuf,
+    input_mode: bool,
+    input_buffer: String,
 }
 
 impl App {
@@ -38,8 +40,10 @@ impl App {
         Self {
             hosts,
             state,
-            status: "Press Enter to connect in right pane".to_string(),
+            status: "Press Enter to connect | u to upload file".to_string(),
             config_path,
+            input_mode: false,
+            input_buffer: String::new(),
         }
     }
 
@@ -58,25 +62,45 @@ impl App {
         };
         self.state.select(Some(i));
     }
+
+    fn start_input(&mut self) {
+        self.input_mode = true;
+        self.input_buffer.clear();
+        self.status = "Enter local file path to upload (Esc to cancel):".to_string();
+    }
+
+    fn handle_input_char(&mut self, c: char) {
+        self.input_buffer.push(c);
+    }
+
+    fn finish_input(&mut self) {
+        let path = self.input_buffer.trim().to_string();
+        if path.is_empty() {
+            self.status = "Upload cancelled.".to_string();
+        } else {
+            if let Some(i) = self.state.selected() {
+                let host = &self.hosts[i];
+                let _ = upload_file(host, &path, &mut self.status);
+            }
+        }
+        self.input_mode = false;
+        self.input_buffer.clear();
+    }
 }
 
 fn main() -> Result<()> {
-    // Setup terminal
     let mut terminal = setup_terminal()?;
 
-    // Panic hook to restore terminal
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
         let _ = restore_terminal();
         original_hook(panic_info);
     }));
 
-    // Config path (Windows: %USERPROFILE%\.ssh\config)
     let user_profile = env::var("USERPROFILE")
         .context("USERPROFILE environment variable not set")?;
     let config_path = PathBuf::from(&user_profile).join(".ssh").join("config");
 
-    // Load hosts
     let hosts = load_hosts(&config_path)
         .context("Failed to load SSH hosts from config")?;
 
@@ -88,26 +112,46 @@ fn main() -> Result<()> {
 
     let mut app = App::new(hosts, config_path);
 
-    // Main loop
     loop {
         terminal.draw(|frame| ui(frame, &mut app))?;
 
         if let Event::Key(key) = event::read()? {
             if key.kind == KeyEventKind::Press {
-                match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => break,
-                    KeyCode::Char('j') | KeyCode::Down => app.next(),
-                    KeyCode::Char('k') | KeyCode::Up => app.previous(),
-                    KeyCode::Enter => {
-                        if let Some(i) = app.state.selected() {
-                            connect_to_host(&app.hosts[i], &mut app.status);
+                if app.input_mode {
+                    match key.code {
+                        KeyCode::Char(c) => app.handle_input_char(c),
+                        KeyCode::Backspace => { let _ = app.input_buffer.pop(); }
+                        KeyCode::Enter => app.finish_input(),
+                        KeyCode::Esc => {
+                            app.input_mode = false;
+                            app.status = "Upload cancelled.".to_string();
                         }
+                        _ => {}
                     }
-                    KeyCode::Char('e') => {
-                        open_config_in_editor(&app.config_path);
-                        app.status = "Config file opened in editor.\nPress any key to continue...".to_string();
+                } else {
+                    match key.code {
+                        KeyCode::Char('q') | KeyCode::Esc => break,
+                        KeyCode::Char('s') | KeyCode::Down => app.next(),
+                        KeyCode::Char('w') | KeyCode::Up => app.previous(),
+                        KeyCode::Enter => {
+                            if let Some(i) = app.state.selected() {
+                                let selected_host = app.hosts[i].clone();
+                                connect_to_host(&selected_host, &mut app.status);
+                            }
+                        }
+                        KeyCode::Char('e') => {
+                            open_config_in_editor(&app.config_path);
+                            app.status = "Config file opened in editor.\nPress any key to continue...".to_string();
+                        }
+                        KeyCode::Char('u') => {
+                            if app.state.selected().is_some() {
+                                app.start_input();
+                            } else {
+                                app.status = "Select a host first.".to_string();
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
@@ -135,9 +179,8 @@ fn ui(f: &mut Frame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
-        .split(f.area());
+        .split(Rect::new(0, 0, f.area().width, f.area().height - 1));
 
-    // Left: Host list
     let items: Vec<ListItem> = app.hosts.iter()
         .map(|h| ListItem::new(h.name.clone()))
         .collect();
@@ -152,8 +195,13 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     f.render_stateful_widget(list, chunks[0], &mut app.state);
 
-    // Right: Status / Info
-    let right = Paragraph::new(app.status.clone())
+    let right_content = if app.input_mode {
+        format!("{}\n> {}", app.status, app.input_buffer)
+    } else {
+        app.status.clone()
+    };
+
+    let right = Paragraph::new(right_content)
         .block(Block::default()
             .title("Status")
             .borders(Borders::ALL)
@@ -162,14 +210,16 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     f.render_widget(right, chunks[1]);
 
-    // Bottom help bar
     let help = Paragraph::new(
         Line::from(vec![
-            Span::raw(" ↑↓ / j k "),
+            Span::raw(" ↑↓ / w s "),
             Span::styled("navigate", Style::default().fg(Color::Yellow)),
             Span::raw("  •  "),
             Span::raw("Enter "),
             Span::styled("connect", Style::default().fg(Color::Yellow)),
+            Span::raw("  •  "),
+            Span::raw("u "),
+            Span::styled("upload file", Style::default().fg(Color::Yellow)),
             Span::raw("  •  "),
             Span::raw("e "),
             Span::styled("edit config", Style::default().fg(Color::Yellow)),
@@ -183,7 +233,7 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     let bottom = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1)])
+        .constraints([Constraint::Min(2), Constraint::Max(2)])
         .split(f.area());
 
     f.render_widget(help, bottom[1]);
@@ -206,14 +256,13 @@ fn load_hosts(path: &PathBuf) -> Result<Vec<Host>> {
         }
 
         if trimmed.to_lowercase().starts_with("host ") || trimmed.starts_with("Host\t") {
-            // Save previous host if exists
             if let Some(h) = current_host.take() {
                 hosts.push(h);
             }
 
             let rest = trimmed[4..].trim_start();
             if rest.starts_with('*') {
-                continue; // skip wildcards
+                continue;
             }
 
             if let Some(host_name) = rest.split_whitespace().next() {
@@ -241,7 +290,6 @@ fn load_hosts(path: &PathBuf) -> Result<Vec<Host>> {
         }
     }
 
-    // Add the last host
     if let Some(h) = current_host {
         hosts.push(h);
     }
@@ -250,8 +298,49 @@ fn load_hosts(path: &PathBuf) -> Result<Vec<Host>> {
 }
 
 fn connect_to_host(host: &Host, status: &mut String) -> Result<()> {
-    // Build the ssh arguments
-    let mut ssh_args: Vec<String> = Vec::new();
+    let user_host = match (&host.user, &host.hostname) {
+        (Some(user), Some(hostname)) => format!("{}@{}", user, hostname),
+        (Some(user), None) => format!("{}@{}", user, host.name),
+        (None, Some(hostname)) => hostname.clone(),
+        (None, None) => host.name.clone(),
+    };
+
+    let mut ssh_args: Vec<String> = vec![user_host.clone()];
+
+    if let Some(id_file) = &host.identity_file {
+        ssh_args.push("-i".to_string());
+        ssh_args.push(id_file.clone());
+    }
+
+    *status = format!("Opening new terminal tab for {}...\nCommand: ssh {}", host.name, ssh_args.join(" "));
+
+    let mut cmd = Command::new("wt");
+    cmd.args(["new-tab", "--title", &format!("SSH - {}", host.name)]);
+    cmd.arg("ssh");
+    cmd.args(&ssh_args);
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::sleep(Duration::from_millis(300));
+            *status = format!(
+                "New terminal tab opened for {}.\nUser: {:?}\nHostName: {:?}\nIdentityFile: {:?}",
+                host.name, host.user, host.hostname, host.identity_file
+            );
+        }
+        Err(e) => {
+            *status = format!("Failed to open new terminal: {}\nTry running 'ssh {}' manually.", e, user_host);
+        }
+    }
+
+    Ok(())
+}
+
+fn upload_file(host: &Host, local_path: &str, status: &mut String) -> Result<()> {
+    let local_path_buf = PathBuf::from(local_path);
+    if !local_path_buf.exists() || !local_path_buf.is_file() {
+        *status = format!("Error: File not found or not a file: {}", local_path);
+        return Ok(());
+    }
 
     let user_host = match (&host.user, &host.hostname) {
         (Some(user), Some(hostname)) => format!("{}@{}", user, hostname),
@@ -259,47 +348,35 @@ fn connect_to_host(host: &Host, status: &mut String) -> Result<()> {
         (None, Some(hostname)) => hostname.clone(),
         (None, None) => host.name.clone(),
     };
-    ssh_args.push(user_host);
 
+    let remote_path = format!("{}:~/", user_host);
+
+    let mut cmd = Command::new("scp");
     if let Some(id_file) = &host.identity_file {
-        ssh_args.push("-i".to_string());
-        ssh_args.push(id_file.clone());
+        cmd.arg("-i").arg(id_file);
     }
+    cmd.arg(local_path);
+    cmd.arg(&remote_path);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
 
-    // Update status message
-    *status = format!("Opening new terminal pane for {}...\nCommand: ssh {}", host.name, ssh_args.join(" "));
+    *status = format!("Uploading {} to {}:~/ ...", local_path, user_host);
 
-    // Use Windows Terminal (wt) to create a fresh pane/tab
-    let mut cmd = Command::new("wt");
-
-    // Options:
-    // - new-tab: opens in a new tab
-    // - new-window: opens in a completely new window
-    // - split-pane: opens in a split pane (like your original code)
-    //
-    // Recommendation: use "new-tab" for a fresh session in the same window
-    cmd.args(["new-tab", "--title", &format!("SSH - {}", host.name)]);
-
-    // Add the ssh command
-    cmd.arg("ssh");
-    cmd.args(&ssh_args);
-
-    // Run the command
-    match cmd.spawn() {
-        Ok(mut child) => {
-            // Give it a moment to open
-            std::thread::sleep(std::time::Duration::from_millis(300));
-
+    match cmd.output() {
+        Ok(output) if output.status.success() => {
             *status = format!(
-                "New terminal tab opened for {}.\nUser: {:?}\nHostName: {:?}\nIdentityFile: {:?}",
-                host.name, host.user, host.hostname, host.identity_file
+                "Upload successful!\n{} → {}:~/{}",
+                local_path,
+                user_host,
+                local_path_buf.file_name().unwrap_or_default().to_string_lossy()
             );
-
-            // Optional: wait for the child to finish (not recommended for new-tab/new-window)
-            // let _ = child.wait();
+        }
+        Ok(output) => {
+            let err = String::from_utf8_lossy(&output.stderr);
+            *status = format!("Upload failed:\n{}", err.trim());
         }
         Err(e) => {
-            *status = format!("Failed to open new terminal: {}\nTry running 'ssh {}' manually.", e, host.name);
+            *status = format!("Failed to execute scp: {}", e);
         }
     }
 
