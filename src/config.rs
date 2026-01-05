@@ -34,12 +34,7 @@ pub fn load_hosts(path: &PathBuf) -> Result<Vec<Host>> {
                 if host_name.is_empty() {
                     continue;
                 }
-                current_host = Some(Host {
-                    name: host_name.to_string(),
-                    hostname: None,
-                    user: None,
-                    identity_file: None,
-                });
+                current_host = Some(Host::new(host_name.to_string(), None, None, None));
             }
         } else if let Some(host) = current_host.as_mut() {
             if trimmed.to_lowercase().starts_with("hostname ") {

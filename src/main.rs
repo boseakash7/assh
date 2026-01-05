@@ -1,13 +1,15 @@
 use anyhow::{ Context, Result };
+use assh::message::Message;
 use assh::ui::{self, ui};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 
 use assh::action::{connect_to_host};
-use assh::app::App;
+use assh::app::{App, AppMode};
 use assh::config::load_hosts;
 use assh::terminal::{restore_terminal, setup_terminal};
 use std::env;
 use std::path::PathBuf;
+use std::sync::mpsc::channel;
 
 fn main() -> Result<()> {
     let mut terminal = setup_terminal()?;
@@ -31,55 +33,79 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let mut app = App::new(hosts, config_path);
+    let (tx, rx) = channel::<Message>();
+    let mut app = App::new(hosts, config_path, tx);
 
     loop {
-        terminal.draw(|frame| ui(frame, &mut app))?;
+       
 
         if let Event::Key(key) = event::read()? {
             if key.kind == KeyEventKind::Press {
-                if app.search_mode {
-                    match key.code {
-                        KeyCode::Char(c) => app.handle_input_char(c),
-                        KeyCode::Backspace => { let _ = app.input_buffer.pop(); },
-                        KeyCode::Down => app.next(),
-                        KeyCode::Up => app.previous(),              
-                        KeyCode::Esc => {
-                            app.stop_search();
-                        }
-                        _ => {}
-                    }
-                } else if app.input_mode {
-                    match key.code {
-                        KeyCode::Char(c) => app.handle_input_char(c),
-                        KeyCode::Backspace => { let _ = app.input_buffer.pop(); }
-                        KeyCode::Enter => app.finish_input(),                        
-                        KeyCode::Esc => {
-                            app.stop_input();
-                        }
-                        _ => {}
-                    }
-                } else {
-                    match key.code {
-                        KeyCode::Char('q') | KeyCode::Esc => break,
-                        KeyCode::Down => app.next(),
-                        KeyCode::Up => app.previous(),
-                        KeyCode::Enter => {
-                            if let Some(i) = app.state.selected() {
-                                let selected_host = aqspp.hosts[i].clone();
-                                connect_to_host(&selected_host, &mut app.status)?;
+                match app.mode {
+                    AppMode::Password => {
+                        match key.code {
+                            KeyCode::Char(c) => {
+                                app.handle_input_char(c);
+                            },
+                            KeyCode::Backspace => {
+                                let _ = app.input_buffer.pop();
+                            },
+                            KeyCode::Enter => {
+                                app.finish_upload();
+                            },
+                            KeyCode::Esc => {
+                                app.stop_pass();
                             }
+                            _ => {}
                         }
-                        KeyCode::Char('s') => app.start_search(),
-                        KeyCode::Char('e') => app.edit_config(),
-                        KeyCode::Char('u') => {
-                            if app.state.selected().is_some() {
-                                app.start_input();
-                            } else {
-                                app.status = "Select a host first.".to_string();
+                    },
+                    AppMode::Search => {
+                        match key.code {
+                            KeyCode::Char(c) => {
+                                app.handle_input_char(c);
+                                app.select_first();
+                            },
+                            KeyCode::Backspace => {
+                                app.select_first();
+                                let _ = app.input_buffer.pop();
+                            },
+                            KeyCode::Enter => app.connect(),
+                            KeyCode::Down => app.next(),
+                            KeyCode::Up => app.previous(),
+                            KeyCode::Esc => {
+                                app.stop_search();
                             }
+                            _ => {}
                         }
-                        _ => {}
+                    },
+                    AppMode::Upload => {
+                        match key.code {
+                            KeyCode::Char(c) => {
+                                app.handle_input_char(c);
+                            },
+                            KeyCode::Backspace => { let _ = app.input_buffer.pop(); }
+                            KeyCode::Enter => app.finish_upload(),
+                            KeyCode::Esc => {
+                                app.stop_input();
+                            }
+                            _ => {}
+                        }
+                    },
+                    AppMode::Default => {
+                        match key.code {
+                            KeyCode::Char('q') | KeyCode::Esc => break,
+                            KeyCode::Down => app.next(),
+                            KeyCode::Up => app.previous(),
+                            KeyCode::Enter => app.connect(),
+                            KeyCode::Char('s') => app.start_search(),
+                            KeyCode::Char('e') => app.edit_config(),
+                            KeyCode::Char('u') => {
+                                if app.state.selected().is_some() {
+                                    app.start_input();
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }

@@ -1,6 +1,4 @@
-use std::fmt::format;
-
-use crate::app::App;
+use crate::{app::{App, AppMode}, host::{self, Host}};
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, List, ListItem, Paragraph},
@@ -20,11 +18,31 @@ pub fn ui(f: &mut Frame, app: &mut App) {
         .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
         .split(top);
 
-    let items: Vec<ListItem> = app
+    let items: Vec<&Host> = app
         .hosts
         .iter()
-        .enumerate()
-        .map(|(index, h)| ListItem::new(format!("{}. {}", index, h.name.clone())))
+        .filter(|h| {
+            if app.mode == AppMode::Search {
+                let hostname = h.hostname.clone().unwrap();
+                return h.name.contains(&app.input_buffer) || hostname.contains(&app.input_buffer);
+            }
+            true
+        }).collect();
+
+    let items: Vec<ListItem> = items
+        .iter()        
+        .map(|h| {
+            let hostname = h.hostname.clone().unwrap();
+            let file = match h.identity_file {
+                None => "(p)",
+                _ => "(i)"
+            };
+            ListItem::new(Line::from(vec![
+                Span::raw(format!("{} ", h.name.clone())),
+                Span::styled(format!("{} ", hostname), Style::default().fg(Color::DarkGray)),
+                Span::styled(format!("{} ", file), Style::default().fg(Color::LightRed))
+            ]))
+        })
         .collect();
 
     let list = List::new(items)
@@ -39,10 +57,10 @@ pub fn ui(f: &mut Frame, app: &mut App) {
 
     f.render_stateful_widget(list, chunks[0], &mut app.state);
 
-    let right_content = if app.input_mode == false {
-        app.status.clone()
-    } else {
-        format!("{}\n> {}|", app.status, app.input_buffer)
+    let right_content = match app.mode {
+        AppMode::Default | AppMode::Search => app.status.clone(),
+        AppMode::Password =>  format!("{}\n> {}|", app.status, "*".repeat(app.input_buffer.len())),        
+        AppMode::Upload => format!("{}\n> {}|", app.status, app.input_buffer)
     };
 
     let right = Paragraph::new(right_content)
