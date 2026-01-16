@@ -1,7 +1,23 @@
+use std::sync::mpsc::Sender;
+
+use crate::message;
+
 pub enum Message {
-    Next,
-    Prev,
-    Search,
+    UpdateUI,    
     Text(String),
-    Quit,
+    Uploading,
+    UploadCanceled
+}
+
+pub fn update_ui(tx: &Sender<Message>) {
+    send_message(tx, Message::UpdateUI);
+}
+
+pub fn send_text(tx: &Sender<Message>, message: String) {
+    send_message(tx, Message::Text(message));    
+    update_ui(tx);
+}
+
+pub fn send_message(tx: &Sender<Message>, message: Message) {
+    let _ = tx.send(message);   
 }

@@ -1,4 +1,5 @@
-use std::{fmt::format, net::TcpStream};
+use std::{fmt::format, net::TcpStream, path::{Path, PathBuf}};
+
 
 use ssh2::Session;
 
@@ -11,7 +12,7 @@ pub struct Host {
     pub identity_file: Option<String>,
     pub password: Option<String>,
     pub session: Option<Session>,
-    pub file_to_copy: Option<String>
+    pub file_to_copy: Option<PathBuf>
 }
 
 impl Host {
@@ -78,6 +79,25 @@ impl Host {
             }
            
            return Err("Invalid user detected.".to_string());
+        }
+
+        Err("Invalid session detected.".to_string())
+    }
+
+    pub fn connect_with_file( &self, ) -> Result<(), String> {
+        if let Some(sess) = &self.session {
+            if let Some(user) = &self.user && let Some(key) = &self.identity_file{
+                match sess.userauth_pubkey_file(user, None, Path::new(key), None) {
+                    Ok(_) => {
+                        return Ok(());
+                    },
+                    Err(e) => {
+                        return Err(format!("Error connecting with private key: {}\r\nError: {}", key, e));
+                    }
+                }
+            }
+            
+            return Err("Invalid user detected.".to_string());
         }
 
         Err("Invalid session detected.".to_string())

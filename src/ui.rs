@@ -9,7 +9,6 @@ pub fn ui(f: &mut Frame, app: &mut App) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Max(3)])
         .split(f.area());
-
     let top = outer[0];
     let bottom = outer[1];
 
@@ -57,10 +56,10 @@ pub fn ui(f: &mut Frame, app: &mut App) {
 
     f.render_stateful_widget(list, chunks[0], &mut app.state);
 
-    let right_content = match app.mode {
-        AppMode::Default | AppMode::Search => app.status.clone(),
+    let right_content = match app.mode {        
         AppMode::Password =>  format!("{}\n> {}|", app.status, "*".repeat(app.input_buffer.len())),        
-        AppMode::Upload => format!("{}\n> {}|", app.status, app.input_buffer)
+        AppMode::Upload => format!("{}\n> {}|", app.status, app.input_buffer),
+        _ => app.status.clone(),
     };
 
     let right = Paragraph::new(right_content)
@@ -74,7 +73,7 @@ pub fn ui(f: &mut Frame, app: &mut App) {
 
     f.render_widget(right, chunks[1]);
 
-    let footer = if app.search_mode {
+    let footer = if app.mode == AppMode::Search {
         _build_search(&app)
     } else {
         _build_footer()
