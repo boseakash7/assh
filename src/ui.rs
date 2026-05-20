@@ -1,4 +1,4 @@
-use crate::{app::{App, AppMode}, host::{self, Host}};
+use crate::{app::{App, AppMode}, host::{ Host}};
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, List, ListItem, Paragraph},

@@ -1,12 +1,11 @@
 use std::sync::mpsc::Sender;
 
-use crate::message;
-
 pub enum Message {
     UpdateUI,    
     Text(String),
     Uploading,
-    UploadCanceled
+    UploadCanceled,
+    UploadCompleted
 }
 
 pub fn update_ui(tx: &Sender<Message>) {

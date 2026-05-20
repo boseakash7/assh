@@ -1,7 +1,6 @@
 use crate::host::Host;
-use crate::message::{Message, send_text};
+use crate::message::{Message, send_message, send_text};
 use std::error::Error;
-use std::fmt::format;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -163,6 +162,7 @@ pub fn upload_file(host: &Host, tx: &Sender<Message>, cancel: Arc<AtomicBool>) -
         remote_path.display(),
         file_size as f64 / 1_048_576.0
     ));
+    send_message(tx, Message::UploadCompleted);
 
     Ok(())
 }

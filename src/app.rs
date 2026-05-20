@@ -1,6 +1,6 @@
 use crate::{
     action::{connect_to_host, open_config_in_editor},
-    host::{self, Host},
+    host::{ Host},
     message::{Message, send_message, send_text, update_ui},
 };
 use ratatui::widgets::ListState;
@@ -9,7 +9,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Sender},
     },
     thread,
 };
@@ -162,24 +162,23 @@ impl App {
                     return send_text(&self.tx, format!("Please enter a valid file name."));
                 }
 
-                // return send_text(&self.tx, format!("File name is valid."));
-
                 let host = &mut self.hosts[idx];
                 host.file_to_copy = Some(local_file);
-                
+
                 if let Err(e) = host.connect() {
                     return send_text(&self.tx, format!("SSH connection failed: {e}"));
                 }
 
-                if host.has_private_key() {
-                    if let Err(e) = host.connect_with_file() {
-                        return send_text(&self.tx, format!("Private key auth failed: {e}"));
-                    }
-                    let h = host.clone();
-                    self.start_upload(h, self.tx.clone());
-                } else {
-                    self.start_pass();
+                if !host.has_private_key() {
+                    return self.start_pass();                    
                 }
+
+                if let Err(e) = host.connect_with_file() {
+                    return send_text(&self.tx, format!("Private key auth failed: {e}"));
+                }
+                
+                let h = host.clone();
+                self.start_upload(h, self.tx.clone());
             }
 
             AppMode::Password => {

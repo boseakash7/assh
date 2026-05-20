@@ -1,4 +1,4 @@
-use std::{fmt::format, net::TcpStream, path::{Path, PathBuf}};
+use std::{ net::TcpStream, path::{Path, PathBuf}};
 
 
 use ssh2::Session;

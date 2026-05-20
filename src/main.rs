@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 use assh::message::{Message, update_ui};
-use assh::ui::{self, ui};
+use assh::ui::{ ui};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 
-use assh::action::connect_to_host;
+
 use assh::app::{App, AppMode};
 use assh::config::load_hosts;
 use assh::terminal::{restore_terminal, setup_terminal};
@@ -45,7 +45,7 @@ fn main() -> Result<()> {
                 Message::UpdateUI => update_ui = true,
                 Message::Text(s) => app.status = s,
                 Message::Uploading => app.mode = AppMode::Uploading,
-                Message::UploadCanceled => app.mode = AppMode::Default
+                Message::UploadCanceled | Message::UploadCompleted => app.mode = AppMode::Default,                
             }
 
             if update_ui {
